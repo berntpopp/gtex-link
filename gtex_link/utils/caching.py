@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import functools
 import hashlib
 import json
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -124,7 +126,7 @@ class CacheManager:
     def cached(
         self,
         maxsize: int = 128,
-        ttl: int = 3600,
+        ttl: float = 3600,
         key_pattern: str | None = None,
     ) -> Callable[[Callable[..., Awaitable[R]]], Callable[..., Awaitable[R]]]:
         """Create a caching decorator with custom key generation for Pydantic models.
@@ -139,7 +141,8 @@ class CacheManager:
         """
 
         def decorator(func: Callable[..., Awaitable[R]]) -> Callable[..., Awaitable[R]]:
-            cache_dict: dict[str, tuple[R, float]] = {}
+            # Maps hash_key -> (cached_result_copy, monotonic_ts, wall_unix_ts)
+            cache_dict: OrderedDict[str, tuple[R, float, float]] = OrderedDict()
             hits = 0
             misses = 0
 
@@ -160,36 +163,35 @@ class CacheManager:
                     display_key = f"{func.__name__}:{hash_key[:8]}..."
                 cache_name = key_pattern or func.__name__
 
-                # start_time = time.time()  # Unused for now
                 was_cache_hit = False
-
-                # Check if we have a cached result
-                if hash_key in cache_dict:
-                    result, timestamp = cache_dict[hash_key]
-                    if time.time() - timestamp < ttl:
+                entry = cache_dict.get(hash_key)
+                if entry is not None:
+                    cached_result, mono_ts, wall_ts = entry
+                    if time.monotonic() - mono_ts < ttl:
+                        cache_dict.move_to_end(hash_key)
+                        result = copy.deepcopy(cached_result)
+                        fetch_wall_ts = wall_ts
                         was_cache_hit = True
                         hits += 1
                     else:
-                        # TTL expired, remove from cache
                         del cache_dict[hash_key]
-                        misses += 1
-                        result = await func(*args, **kwargs)
-                        cache_dict[hash_key] = (result, time.time())
-                else:
-                    # Not in cache, compute result
+                        entry = None
+
+                if entry is None:
                     misses += 1
                     result = await func(*args, **kwargs)
-                    cache_dict[hash_key] = (result, time.time())
+                    fetch_wall_ts = time.time()
+                    cache_dict[hash_key] = (
+                        copy.deepcopy(result),
+                        time.monotonic(),
+                        fetch_wall_ts,
+                    )
+                    cache_dict.move_to_end(hash_key)
+                    while len(cache_dict) > maxsize:
+                        cache_dict.popitem(last=False)
 
                 # A hit reports the fetch that filled the entry, a miss the one just made.
-                _note_fetch(cache_dict[hash_key][1])
-
-                # Implement LRU eviction if cache is too large
-                if len(cache_dict) > maxsize:
-                    # Remove oldest entries
-                    sorted_items = sorted(cache_dict.items(), key=lambda x: x[1][1])
-                    for old_key, _ in sorted_items[: len(cache_dict) - maxsize]:
-                        del cache_dict[old_key]
+                _note_fetch(fetch_wall_ts)
 
                 # Log cache operation
                 if was_cache_hit:

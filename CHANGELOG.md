@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.1.3] - 2026-12-03
+
+### Fixed
+
+- Harden `TokenBucketRateLimiter` with monotonic timestamps and O(1) FIFO slot reservation, acquiring tokens per retry attempt so concurrent callers serialize cleanly without stampeding.
+- Reuse the shared singleton `GTExService` / `GTExClient` in REST route dependencies and close/reset the client cleanly in FastAPI lifespan shutdown.
+- Replace custom dict eviction in `CacheManager.cached` with `OrderedDict` LRU eviction, monotonic TTL checks, and `deepcopy` isolation while keeping wall-clock fetch timestamps for provenance.
+- Remove `user: root` from `docker/docker-compose.dev.yml`.
+
+### Changed
+
+- Refresh the pinned `python:3.14-slim` base image digest in `docker/Dockerfile` and remove unused `async-lru` dependency from `pyproject.toml` / `uv.lock`.
+- Re-vendor fleet conformance gates (`behaviour.py` validates `untrusted_text` UTC-Z `retrieved_at`; `conformance.py` checks foreign `Origin` rejection on POST/OPTIONS).
+- Remove legacy `docker.yml` and `release.yml` workflows, add `make lint-all`, split CI into static checks + single coverage test run, pin/cache `uv` in `conformance.yml`, and set timeouts in `security.yml`.
+
 ## [4.1.2] - 2026-11-26
 
 ### Fixed

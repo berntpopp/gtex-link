@@ -187,7 +187,7 @@ class TestGTExClientRateLimiting:
         # to trigger the replenishment calculation without consuming a token
         import time
 
-        now = time.time()
+        now = time.monotonic()
         elapsed = now - client._rate_limiter.last_update
         expected_tokens = min(
             client._rate_limiter.burst, initial_tokens + elapsed * client._rate_limiter.rate

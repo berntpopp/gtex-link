@@ -12,6 +12,7 @@ from . import __version__
 from .api.routes import expression_router, health_router, reference_router
 from .config import settings
 from .logging_config import configure_logging, log_server_startup
+from .mcp.service_adapters import get_gtex_service, reset_gtex_service
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -23,9 +24,12 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     logger = configure_logging()
     log_server_startup(logger, "startup", settings.host, settings.port)
 
-    yield
-
-    logger.info("Application shutting down")
+    try:
+        yield
+    finally:
+        logger.info("Application shutting down")
+        await get_gtex_service().client.close()
+        reset_gtex_service()
 
 
 def create_app() -> FastAPI:

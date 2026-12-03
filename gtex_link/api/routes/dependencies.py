@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING
 from fastapi import Depends
 
 from gtex_link.api.client import GTExClient
-from gtex_link.config import get_api_config, get_cache_config
+from gtex_link.config import get_cache_config
 from gtex_link.logging_config import configure_logging
+from gtex_link.mcp.service_adapters import get_gtex_service as _get_singleton_gtex_service
 from gtex_link.services.gtex_service import GTExService
 
 if TYPE_CHECKING:
@@ -22,20 +23,8 @@ if TYPE_CHECKING:
 
 
 async def get_gtex_client() -> AsyncGenerator[GTExClient]:
-    """Dependency to get GTEx client instance.
-
-    Yields:
-        GTEx client with proper lifecycle management
-    """
-    config = get_api_config()
-    logger = configure_logging()
-    client = GTExClient(config=config, logger=logger)
-    try:
-        yield client
-    finally:
-        # GTExClient doesn't need explicit cleanup in current implementation
-        # but this provides the pattern for future enhancements
-        pass
+    """Dependency yielding the shared singleton GTEx client."""
+    yield _get_singleton_gtex_service().client
 
 
 def get_logger_dependency() -> FilteringBoundLogger:
@@ -56,15 +45,14 @@ async def get_gtex_service(
     client: GTExClient = GTExClientDep,
     logger: FilteringBoundLogger = LoggerDep,
 ) -> GTExService:
-    """Dependency to get GTEx service instance.
+    """Dependency returning the shared singleton GTEx service.
 
-    Args:
-        client: GTEx client dependency
-        logger: Logger dependency
-
-    Returns:
-        GTEx service instance
+    Falls back to a fresh GTExService only when ``get_gtex_client`` has been
+    overridden (e.g. in tests injecting a fake client).
     """
+    service = _get_singleton_gtex_service()
+    if service.client is client:
+        return service
     cache_config = get_cache_config()
     return GTExService(
         client=client,

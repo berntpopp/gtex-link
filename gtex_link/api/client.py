@@ -66,69 +66,50 @@ class TokenBucketRateLimiter:
     _MIN_REQUESTS_FOR_RATE = 2
 
     def __init__(self, rate: float, burst: int = 1) -> None:
-        """Initialize rate limiter.
-
-        Args:
-            rate: Requests per second
-            burst: Maximum burst size
-        """
+        """Initialize rate limiter."""
         self.rate = rate
         self.burst = float(burst)
         self.tokens = float(burst)
-        self.last_update = time.time()
+        self.last_update = time.monotonic()
         self._lock = asyncio.Lock()
         self.request_times: list[float] = []
 
     async def acquire(self) -> float:
-        """Acquire a token, waiting if necessary.
-
-        Returns:
-            Wait time in seconds (0 if no wait required)
-        """
+        """Acquire a token using O(1) FIFO slot reservation."""
         async with self._lock:
-            now = time.time()
-            # Add tokens based on elapsed time
-            elapsed = now - self.last_update
-            self.tokens = min(self.burst, self.tokens + elapsed * self.rate)
+            now = time.monotonic()
+            elapsed = max(0.0, now - self.last_update)
+            self.tokens = min(float(self.burst), self.tokens + elapsed * self.rate)
             self.last_update = now
+            self.tokens -= 1.0
+            wait_time = max(0.0, -self.tokens / self.rate) if self.tokens < 0 else 0.0
 
-            if self.tokens >= 1:
-                self.tokens -= 1
-                # Track request time for rate calculation
-                self.request_times.append(now)
-                # Keep only recent requests
-                self.request_times = [
-                    t for t in self.request_times if now - t <= self._RATE_WINDOW_SECONDS
-                ]
-                return 0.0
-            # Calculate wait time for next token
-            return (1 - self.tokens) / self.rate
+            scheduled_at = now + wait_time
+            self.request_times.append(scheduled_at)
+            self.request_times = [
+                t for t in self.request_times if scheduled_at - t <= self._RATE_WINDOW_SECONDS
+            ]
+
+        if wait_time > 0:
+            await asyncio.sleep(wait_time)
+        return wait_time
 
     @property
     def current_tokens(self) -> float:
         """Get current number of available tokens without updating state."""
-        now = time.time()
-        elapsed = now - self.last_update
-        return min(self.burst, self.tokens + elapsed * self.rate)
+        now = time.monotonic()
+        elapsed = max(0.0, now - self.last_update)
+        return max(0.0, min(self.burst, self.tokens + elapsed * self.rate))
 
     def current_rate(self) -> float:
-        """Get current rate based on recent request times.
-
-        Returns:
-            Current estimated rate in requests per second
-        """
-        now = time.time()
-        # Clean up old request times
+        """Get current estimated rate in requests per second."""
+        now = time.monotonic()
         recent_requests = [t for t in self.request_times if now - t <= self._RATE_WINDOW_SECONDS]
-
         if len(recent_requests) < self._MIN_REQUESTS_FOR_RATE:
             return 0.0
-
-        # Calculate rate based on requests over time window
         time_window = now - recent_requests[0]
         if time_window <= 0:
             return 0.0
-
         return len(recent_requests) / time_window
 
 
@@ -285,23 +266,10 @@ class GTExClient:
             ServiceUnavailableError: When service is unavailable
             GTExAPIError: For other API errors
         """
-        # Apply rate limiting
-        wait_time = await self._rate_limiter.acquire()
-        if wait_time > 0:
-            record_rate_limit_wait(wait_s=wait_time)
-            if self.logger:
-                self.logger.debug("Rate limit applied", wait_time=wait_time)
-            await asyncio.sleep(wait_time)
-
         if params and params.get("genomeBuild") in GTEX_GENOME_BUILD:
             params = {**params, "genomeBuild": GTEX_GENOME_BUILD[params["genomeBuild"]]}
-        # Construct full URL
         url = urljoin(self.config.base_url, endpoint)
-
-        # Build per-request headers; propagate inbound correlation ID if present.
         headers = _inject_correlation_header(None)
-
-        # Get session (lazy initialization)
         session = await self._get_session()
 
         # Make request with retries
@@ -309,6 +277,11 @@ class GTExClient:
         start_time = time.time()
 
         for attempt in range(self.config.max_retries + 1):
+            wait_time = await self._rate_limiter.acquire()
+            if wait_time > 0:
+                record_rate_limit_wait(wait_s=wait_time)
+                if self.logger:
+                    self.logger.debug("Rate limit applied", wait_time=wait_time)
             attempt_start = time.time()
             status_for_metric = 0
             try:

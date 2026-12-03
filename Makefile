@@ -1,5 +1,5 @@
 .PHONY: help install lock upgrade sync \
-        format format-check lint lint-ci lint-fix lint-loc lint-readme \
+        format format-check lint lint-ci lint-fix lint-loc lint-readme lint-all \
         typecheck typecheck-fast typecheck-stop typecheck-fresh \
         test test-fast test-unit test-integration test-cov test-all \
         check ci-local precommit clean \
@@ -96,6 +96,8 @@ test-cov: ## Run tests with coverage
 test-all: test-cov ## Alias for full test run with coverage
 
 check: format lint ## Format and lint
+
+lint-all: format-check lint-ci lint-loc lint-readme typecheck-fast ## Run all non-pytest static checks
 
 ci-local: format-check lint-ci lint-loc lint-readme typecheck-fast test-fast ## Fast local CI-equivalent checks
 

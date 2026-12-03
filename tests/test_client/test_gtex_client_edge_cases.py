@@ -31,7 +31,7 @@ class TestTokenBucketRateLimiterEdgeCases:
         # Timestamps very close together but not identical (current_rate
         # returns 0.0 when time_window == 0, so the oldest must be slightly
         # earlier than `now`)
-        now = time.time()
+        now = time.monotonic()
         limiter.request_times = [now - 1e-6, now - 5e-7, now]
 
         # Should return a high rate when timestamps are very close
@@ -43,7 +43,7 @@ class TestTokenBucketRateLimiterEdgeCases:
         limiter = TokenBucketRateLimiter(rate=5.0, burst=10)
 
         # Add only 1 request (less than MIN_REQUESTS_FOR_RATE = 2)
-        now = time.time()
+        now = time.monotonic()
         limiter.request_times = [now]
 
         # Should return 0.0 when insufficient requests
