@@ -89,3 +89,26 @@ def test_record_cache_event_increments_hit_or_miss() -> None:
                 if sample.labels.get("cache") == "gene_search":
                     miss_seen = True
     assert hit_seen and miss_seen
+
+
+@pytest.mark.asyncio
+async def test_http_labels_are_bounded_by_the_route_table() -> None:
+    """Path parameters, unknown paths and odd methods never become label values."""
+    app = FastAPI()
+    install_metrics_middleware(app)
+    install_metrics_route(app)
+
+    @app.get("/gene/{gene_id}")
+    async def gene(gene_id: str) -> dict[str, str]:
+        return {"gene": gene_id}
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await client.get("/gene/cardinality-a")
+        await client.get("/scan/cardinality-b")
+        await client.request("CARDINALITYC", "/scan")
+        text = (await client.get("/metrics")).text
+
+    assert 'route="/gene/{gene_id}"' in text
+    assert 'route="unmatched"' in text
+    assert "cardinality" not in text.lower()

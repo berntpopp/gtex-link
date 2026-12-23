@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -221,3 +222,28 @@ async def test_resolve_gene_ids_re_resolves_v39_id_for_gtex_v11() -> None:
     )
     assert resolved == ["ENSG00000012048.26"]
     assert captured["request"].gencode_version == "v47"
+
+
+@pytest.mark.asyncio
+async def test_a_symbol_with_several_genes_does_not_push_out_other_inputs() -> None:
+    genes = [
+        _gene("Y_RNA", "ENSG00000199900.1"),
+        _gene("Y_RNA", "ENSG00000199901.1"),
+        _gene("UMOD", "ENSG00000169344.15"),
+    ]
+
+    async def get_genes(request: Any) -> PaginatedGeneResponse:
+        return PaginatedGeneResponse(
+            data=genes[: request.items_per_page],
+            pagingInfo=PaginationInfo(
+                numberOfPages=1, page=0, maxItemsPerPage=1000, totalNumberOfItems=3
+            ),
+        )
+
+    service = AsyncMock()
+    service.get_genes = get_genes
+
+    assert await resolve_gene_ids(service, ["Y_RNA", "UMOD"]) == [
+        "ENSG00000199900.1",
+        "ENSG00000169344.15",
+    ]
