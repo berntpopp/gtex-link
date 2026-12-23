@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.1.4] - 2026-12-23
+
+### Fixed
+
+- `offset` values that are not a multiple of `limit` returned the wrong rows in every paged tool
+  (`offset=5, limit=20` answered rows 0-19). The requested window is now served exactly.
+- Gene resolution asked for only as many rows as it had inputs, so a symbol that matches several
+  genes made other valid inputs "unresolvable".
+- HTTP metrics labelled every request with its raw path and method, so each distinct URL created a
+  permanent Prometheus time series. The route template is used now, and unmatched paths share one label.
+- The response caches are bounded by size as well as by entry count; per-sample expression pages could
+  exhaust the container's memory.
+- A 429 whose `Retry-After` is an HTTP date is reported as `rate_limited`, not as an internal error.
+- `fetch` says that expression data is unavailable when its lookup fails instead of omitting it.
+- The client's success rate counts rate-limited and failed requests.
+
+### Security
+
+- Drop the unused `orjson` dependency, which has open advisories without a fixed release.
+
+### Changed
+
+- Refresh all locked dependencies and bump `github/codeql-action` to v4.39.6.
+
 ## [4.1.3] - 2026-12-03
 
 ### Fixed

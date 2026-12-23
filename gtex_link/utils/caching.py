@@ -82,6 +82,22 @@ def _make_hashable_key(*args: Any, **kwargs: Any) -> str:
     return hashlib.md5(key_json.encode(), usedforsecurity=False).hexdigest()
 
 
+# Weight budget of one cache. A unit is one per-sample number (about 32 bytes), so a
+# full cache stays near 32 MB. An entry count alone does not bound memory: one
+# all-tissue expression page holds hundreds of thousands of numbers.
+MAX_CACHE_WEIGHT = 1_000_000
+_ROW_WEIGHT = 40
+
+
+def _weight(result: Any) -> int:
+    """Approximate size of a cached response in units of one number."""
+    rows = getattr(result, "data", None)
+    if not isinstance(rows, list):
+        return _ROW_WEIGHT
+    samples = (getattr(row, "data", None) for row in rows)
+    return _ROW_WEIGHT * (len(rows) + 1) + sum(len(s) for s in samples if isinstance(s, list))
+
+
 class CacheManager:
     """Centralized cache management with statistics tracking."""
 
@@ -143,6 +159,7 @@ class CacheManager:
         def decorator(func: Callable[..., Awaitable[R]]) -> Callable[..., Awaitable[R]]:
             # Maps hash_key -> (cached_result_copy, monotonic_ts, wall_unix_ts)
             cache_dict: OrderedDict[str, tuple[R, float, float]] = OrderedDict()
+            weights: dict[str, int] = {}
             hits = 0
             misses = 0
 
@@ -174,7 +191,7 @@ class CacheManager:
                         was_cache_hit = True
                         hits += 1
                     else:
-                        del cache_dict[hash_key]
+                        del cache_dict[hash_key], weights[hash_key]
                         entry = None
 
                 if entry is None:
@@ -187,8 +204,10 @@ class CacheManager:
                         fetch_wall_ts,
                     )
                     cache_dict.move_to_end(hash_key)
-                    while len(cache_dict) > maxsize:
-                        cache_dict.popitem(last=False)
+                    weights[hash_key] = _weight(result)
+                    while len(cache_dict) > maxsize or sum(weights.values()) > MAX_CACHE_WEIGHT:
+                        evicted, _ = cache_dict.popitem(last=False)
+                        del weights[evicted]
 
                 # A hit reports the fetch that filled the entry, a miss the one just made.
                 _note_fetch(fetch_wall_ts)
@@ -227,6 +246,7 @@ class CacheManager:
             def cache_clear() -> None:
                 nonlocal hits, misses
                 cache_dict.clear()
+                weights.clear()
                 hits = 0
                 misses = 0
 

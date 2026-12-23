@@ -6,6 +6,8 @@ import asyncio
 import json
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urljoin, urlsplit
 
@@ -56,6 +58,21 @@ MAX_RESPONSE_TIMES = 100
 # 2 MB) -- but a body past it is REFUSED, never truncated (a truncated JSON body
 # is unparseable). Read as a module global at call time so tests can shrink it.
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+DEFAULT_RETRY_AFTER_SECONDS = 60.0
+
+
+def parse_retry_after(value: str | None) -> float:
+    """Seconds from a Retry-After header, which may also be an HTTP date (RFC 9110)."""
+    if value is None:
+        return DEFAULT_RETRY_AFTER_SECONDS
+    try:
+        if value.strip().isdecimal():
+            return float(value)
+        return max((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds(), 0.0)
+    except TypeError, ValueError:
+        return DEFAULT_RETRY_AFTER_SECONDS
 
 
 class TokenBucketRateLimiter:
@@ -272,6 +289,8 @@ class GTExClient:
         headers = _inject_correlation_header(None)
         session = await self._get_session()
 
+        self.total_requests += 1  # every outcome counts, not only the successes
+
         # Make request with retries
         last_error: Exception | None = None
         start_time = time.time()
@@ -311,7 +330,7 @@ class GTExClient:
 
                     # Handle different status codes
                     if response.status_code == self._HTTP_TOO_MANY_REQUESTS:
-                        retry_after = float(response.headers.get("Retry-After", 60))
+                        retry_after = parse_retry_after(response.headers.get("Retry-After"))
                         msg = f"Rate limit exceeded for {url}"
                         raise RateLimitError(
                             msg,
@@ -341,7 +360,6 @@ class GTExClient:
                     body = await self._read_capped_bytes(response)
 
                     # Track successful request statistics
-                    self.total_requests += 1
                     self.successful_requests += 1
                     self.response_times.append(response_time)
                     # Keep only recent response times (last MAX_RESPONSE_TIMES).
@@ -433,7 +451,6 @@ class GTExClient:
                 )
 
         # All retries exhausted
-        self.total_requests += 1
         if last_error:
             attempts = self.config.max_retries + 1
             # Do NOT interpolate the transport exception text: a reviewer probe

@@ -1,7 +1,6 @@
 """Comprehensive tests for logging configuration."""
 
 import logging
-import sys
 from unittest.mock import MagicMock, patch
 
 # pytest and Mock imports removed - not used directly in tests
@@ -17,7 +16,6 @@ from gtex_link.logging_config import (
     log_error_with_context,
     log_mcp_tool_call,
     log_server_startup,
-    orjson_serializer,
 )
 
 
@@ -135,45 +133,6 @@ class TestStructlogConfiguration:
 
         # Verify logger was returned
         assert result is not None
-
-
-class TestJSONSerializer:
-    """Test JSON serialization functions."""
-
-    def test_orjson_serializer_with_orjson(self):
-        """Test orjson serializer when orjson is available."""
-        test_data = {"key": "value", "number": 42}
-
-        # Mock orjson to be available
-        with patch.dict(sys.modules, {"orjson": MagicMock()}):
-            mock_orjson = sys.modules["orjson"]
-            mock_orjson.dumps.return_value = b'{"key":"value","number":42}'
-
-            # Call function to cover lines 132-135
-            result = orjson_serializer(test_data)
-
-            assert result == '{"key":"value","number":42}'
-            mock_orjson.dumps.assert_called_once_with(test_data)
-
-    def test_orjson_serializer_fallback_to_json(self):
-        """Test orjson serializer fallback to standard json."""
-        test_data = {"key": "value", "number": 42}
-
-        # Simplified approach: just mock the import to raise ImportError
-        original_import = __builtins__["__import__"]
-
-        def mock_import(name, *args, **kwargs):
-            if name == "orjson":
-                raise ImportError("No module named 'orjson'")
-            return original_import(name, *args, **kwargs)
-
-        with patch("builtins.__import__", side_effect=mock_import):
-            # Call function to cover lines 137-139 (fallback path)
-            result = orjson_serializer(test_data)
-
-            # Should use standard json
-            assert '"key"' in result
-            assert '"value"' in result
 
 
 class TestLoggingHelpers:

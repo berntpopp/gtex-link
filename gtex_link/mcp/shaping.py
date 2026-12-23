@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
 
+from gtex_link.mcp.paging import pages_through
 from gtex_link.mcp.untrusted_content import (
     UntrustedText,
     enforce_untrusted_text_limits,
@@ -139,7 +140,7 @@ def group_median(
     top_n: int | None,
     response_mode: ResponseMode,
     spread_by_key: dict[tuple[str, str], dict[str, Any] | None],
-    page: int = 0,
+    offset: int = 0,
     page_size: int = 50,
     tissues_filter: set[str] | None = None,
 ) -> MedianExpressionResult:
@@ -197,9 +198,13 @@ def group_median(
 
     # Paginate the GENE list -- never split a gene's tissues across a page.
     total_genes = len(groups)
-    start = page * page_size
-    page_groups = groups[start : start + page_size]
-    number_of_pages = (total_genes + page_size - 1) // page_size if page_size else 1
+    page = offset // page_size
+    page_groups = groups[offset : offset + page_size]
+    if offset % page_size:
+        remaining = total_genes - offset - page_size
+        number_of_pages = pages_through(page=page, limit=page_size, remaining=remaining)
+    else:
+        number_of_pages = -(-total_genes // page_size)
     return MedianExpressionResult(
         headline=median_headline(page_groups, sort),
         genes=page_groups,

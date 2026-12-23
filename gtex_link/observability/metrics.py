@@ -77,6 +77,9 @@ MCP_TOOL_CALLS = Counter(
 
 # --- Middleware ---------------------------------------------------------
 
+UNMATCHED_ROUTE = "unmatched"
+_HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
 
 class MetricsMiddleware(BaseHTTPMiddleware):
     """ASGI middleware that records HTTP request counters and histograms."""
@@ -90,7 +93,6 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         if request.url.path == "/metrics":
             return await call_next(request)
 
-        route = self._resolve_route(request)
         start = time.perf_counter()
         status = "500"
         try:
@@ -99,19 +101,23 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             return response
         finally:
             duration = time.perf_counter() - start
-            HTTP_REQUESTS.labels(method=request.method, route=route, status=status).inc()
-            HTTP_REQUEST_DURATION.labels(method=request.method, route=route).observe(duration)
+            # Resolved only now: routing fills scope["route"] during call_next.
+            route = self._resolve_route(request)
+            method = request.method if request.method in _HTTP_METHODS else "OTHER"
+            HTTP_REQUESTS.labels(method=method, route=route, status=status).inc()
+            HTTP_REQUEST_DURATION.labels(method=method, route=route).observe(duration)
 
     @staticmethod
     def _resolve_route(request: Request) -> str:
         """Return the route template (e.g., '/api/expression/medianGeneExpression').
 
-        Falls back to the raw path if no route is matched (e.g., 404s).
+        An unmatched path is client-controlled, so it gets one fixed label: the raw
+        path would create a new, never-freed time series per distinct URL.
         """
         route = request.scope.get("route")
         if route is not None and hasattr(route, "path"):
             return str(route.path)
-        return request.url.path
+        return UNMATCHED_ROUTE
 
 
 def install_metrics_middleware(app: FastAPI) -> None:

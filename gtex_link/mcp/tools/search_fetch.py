@@ -226,7 +226,7 @@ def _error_doc(resource_id: str, title: str, text: str) -> dict[str, Any]:
 
 
 async def _expression_lines(service: Any, gencode_id: str) -> list[str]:
-    """Return median-TPM lines sorted highest-first; empty list on any failure."""
+    """Return median-TPM lines sorted highest-first; a failed lookup says so."""
     try:
         request = MedianGeneExpressionRequest.model_validate(
             {
@@ -239,7 +239,7 @@ async def _expression_lines(service: Any, gencode_id: str) -> list[str]:
         )
         result = await service.get_median_gene_expression(request)
     except Exception:
-        return []
+        return ["\nExpression: unavailable (upstream error); this is not zero expression."]
     if not result.data:
         return []
     ranked = sorted(result.data, key=lambda exp: exp.median, reverse=True)

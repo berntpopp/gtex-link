@@ -616,6 +616,7 @@ async def test_fetch_tool_handles_expression_failure_gracefully() -> None:
 
     assert payload["title"] == "BRCA1 (ENSG00000012048.22)"
     assert "Expression Data" not in payload["text"]
+    assert "Expression: unavailable" in payload["text"]
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,7 @@ from gtex_link.mcp.annotations import READ_ONLY_OPEN_WORLD
 from gtex_link.mcp.envelope import McpErrorContext, McpToolError, run_mcp_tool
 from gtex_link.mcp.metadata import ensure_known_dataset, ensure_valid_tissue
 from gtex_link.mcp.next_commands import after_median, after_top
+from gtex_link.mcp.paging import fetch_window
 from gtex_link.mcp.profiles import MCPToolProfile, is_tool_in_profile
 from gtex_link.mcp.search_match import gencode_version_for_dataset, resolve_gene_ids
 from gtex_link.mcp.service_adapters import get_gtex_service
@@ -205,7 +206,7 @@ def register_expression_tools(mcp: FastMCP, *, profile: MCPToolProfile) -> None:
                     top_n=top_n,
                     response_mode=response_mode,
                     spread_by_key=spread_by_key,
-                    page=offset // limit if limit else 0,
+                    offset=offset,
                     page_size=limit,
                     tissues_filter=tissues_filter,
                 )
@@ -299,13 +300,17 @@ def register_expression_tools(mcp: FastMCP, *, profile: MCPToolProfile) -> None:
                 payload: dict[str, object] = {
                     "gencodeId": resolved,
                     "datasetId": dataset_id,
-                    "page": offset // limit if limit else 0,
                     "itemsPerPage": limit,
                 }
                 if tissue_site_detail_id is not None:
                     payload["tissueSiteDetailId"] = tissue_site_detail_id
-                request = GeneExpressionRequest.model_validate(payload)
-                result = await service.get_gene_expression(request)
+                result = await fetch_window(
+                    lambda page: service.get_gene_expression(
+                        GeneExpressionRequest.model_validate({**payload, "page": page})
+                    ),
+                    offset=offset,
+                    limit=limit,
+                )
                 if not result.data:
                     raise McpToolError(
                         error_code="not_found",
@@ -375,16 +380,19 @@ def register_expression_tools(mcp: FastMCP, *, profile: MCPToolProfile) -> None:
                 ensure_known_dataset(dataset_id)
                 ensure_valid_tissue(tissue_site_detail_id)
                 service = get_gtex_service()
-                request = TopExpressedGenesRequest.model_validate(
-                    {
-                        "tissueSiteDetailId": tissue_site_detail_id,
-                        "datasetId": dataset_id,
-                        "filterMtGene": filter_mt_gene,
-                        "page": offset // limit if limit else 0,
-                        "itemsPerPage": limit,
-                    }
+                payload: dict[str, object] = {
+                    "tissueSiteDetailId": tissue_site_detail_id,
+                    "datasetId": dataset_id,
+                    "filterMtGene": filter_mt_gene,
+                    "itemsPerPage": limit,
+                }
+                result = await fetch_window(
+                    lambda page: service.get_top_expressed_genes(
+                        TopExpressedGenesRequest.model_validate({**payload, "page": page})
+                    ),
+                    offset=offset,
+                    limit=limit,
                 )
-                result = await service.get_top_expressed_genes(request)
                 dumped = result.model_dump(by_alias=True)
                 rows = dumped.get("data", [])
                 # A VALID tissue paired with a dataset that does not measure it returns
@@ -393,8 +401,7 @@ def register_expression_tools(mcp: FastMCP, *, profile: MCPToolProfile) -> None:
                 # dataset's vocabulary. Reject the first empty page with invalid_input
                 # naming the field, instead of a confident empty answer. (A later empty
                 # page is an ordinary paged-past-the-end result, not a wrong answer.)
-                page = offset // limit if limit else 0
-                if not rows and page == 0:
+                if not rows and offset == 0:
                     raise McpToolError(
                         error_code="invalid_input",
                         message=(

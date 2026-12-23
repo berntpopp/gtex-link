@@ -518,3 +518,26 @@ class TestCacheIntegration:
         # Function should have been called multiple times since they're concurrent
         # (this tests that we don't have race conditions in cache access)
         assert call_count >= 1
+
+
+async def test_cache_evicts_by_size_not_only_by_entry_count(monkeypatch) -> None:
+    """Large per-sample pages must not add up without a bound."""
+
+    class Row(BaseModel):
+        data: list[float]
+
+    class Page(BaseModel):
+        data: list[Row]
+
+    monkeypatch.setattr("gtex_link.utils.caching.MAX_CACHE_WEIGHT", 2_500)
+
+    @CacheManager().cached(maxsize=100)
+    async def fetch(key: int) -> Page:
+        return Page(data=[Row(data=[0.0] * 1_000)])
+
+    for key in range(5):
+        await fetch(key)
+    assert fetch.cache_info().currsize == 2
+
+    await fetch(4)
+    assert fetch.cache_info().hits == 1

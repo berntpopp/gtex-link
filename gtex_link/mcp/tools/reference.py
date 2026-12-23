@@ -9,6 +9,7 @@ from pydantic import Field
 from gtex_link.mcp.annotations import READ_ONLY_OPEN_WORLD
 from gtex_link.mcp.envelope import McpErrorContext, McpToolError, run_mcp_tool
 from gtex_link.mcp.next_commands import after_gene_search
+from gtex_link.mcp.paging import fetch_window
 from gtex_link.mcp.profiles import MCPToolProfile, is_tool_in_profile
 from gtex_link.mcp.search_match import reject_foreign_gene_ids, split_foreign_gene_ids
 from gtex_link.mcp.service_adapters import get_gtex_service
@@ -103,12 +104,16 @@ def register_reference_tools(mcp: FastMCP, *, profile: MCPToolProfile) -> None:
             async def call() -> dict[str, Any]:
                 reject_foreign_gene_ids([query], field="query")
                 service = get_gtex_service()
-                result = await service.search_genes(
-                    query=query,
-                    gencode_version=None,
-                    genome_build=None,
-                    page=offset // limit if limit else 0,
-                    page_size=limit,
+                result = await fetch_window(
+                    lambda page: service.search_genes(
+                        query=query,
+                        gencode_version=None,
+                        genome_build=None,
+                        page=page,
+                        page_size=limit,
+                    ),
+                    offset=offset,
+                    limit=limit,
                 )
                 gencode_ids = [gene.gencode_id for gene in result.data]
                 payload = fence_gene_response(result, max_objects=SEARCH_GENES_MAX_OBJECTS)
@@ -285,15 +290,19 @@ def register_reference_tools(mcp: FastMCP, *, profile: MCPToolProfile) -> None:
                 service = get_gtex_service()
                 payload: dict[str, object] = {
                     "gencodeId": gencode_id,
-                    "page": offset // limit if limit else 0,
                     "itemsPerPage": limit,
                 }
                 if gencode_version is not None:
                     payload["gencodeVersion"] = gencode_version
                 if genome_build is not None:
                     payload["genomeBuild"] = genome_build
-                request = TranscriptRequest.model_validate(payload)
-                result = await service.get_transcripts(request)
+                result = await fetch_window(
+                    lambda page: service.get_transcripts(
+                        TranscriptRequest.model_validate({**payload, "page": page})
+                    ),
+                    offset=offset,
+                    limit=limit,
+                )
                 if not result.data and genome_build == "GRCh37":
                     raise _grch37_empty()
                 if not result.data:

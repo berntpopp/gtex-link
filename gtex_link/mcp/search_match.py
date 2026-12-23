@@ -214,7 +214,9 @@ async def resolve_gene_ids(
     payload: dict[str, object] = {
         "geneId": query_ids,
         "page": 0,
-        "itemsPerPage": len(query_ids),
+        # One symbol can match several genes (Y_RNA, PAR genes): a page of
+        # len(query_ids) rows would push the other inputs out as "unresolvable".
+        "itemsPerPage": 1000,
     }
     if gencode_version is not None:
         payload["gencodeVersion"] = gencode_version
@@ -222,7 +224,7 @@ async def resolve_gene_ids(
     result = await service.get_genes(request)
     by_input: dict[str, str] = {}
     for gene in result.data:
-        by_input[gene.gene_symbol.lower()] = gene.gencode_id
+        by_input.setdefault(gene.gene_symbol.lower(), gene.gencode_id)  # first match wins
         by_input[gene.gencode_id.lower()] = gene.gencode_id
         by_input[gene.gencode_id.split(".")[0].lower()] = gene.gencode_id
 

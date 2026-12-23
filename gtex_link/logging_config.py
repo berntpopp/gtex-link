@@ -142,18 +142,6 @@ def configure_logging() -> FilteringBoundLogger:
     return structlog.get_logger("gtex_link")  # type: ignore[no-any-return]
 
 
-def orjson_serializer(obj: Any) -> str:
-    """Fast JSON serializer using orjson."""
-    try:
-        import orjson
-
-        return orjson.dumps(obj).decode("utf-8")
-    except ImportError:
-        import json
-
-        return json.dumps(obj, default=str)
-
-
 def log_api_request(
     logger: FilteringBoundLogger,
     method: str,
