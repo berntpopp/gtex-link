@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.1.5] - 2026-12-28
+
+### Changed
+
+- Adopt GeneFoundry Deploy Contract Standard v1 in `docker/docker-compose.npm.yml`: literal top-level `name: gtex-link`, `image: ${GF_IMAGE:-${GTEX_LINK_IMAGE}}`, explicit production volume name `gtex-link-npm_gtex_link_scratch`, and removal of the single-service internal network.
+- Bump GitHub Actions dependencies (#193) and publish the `4.1.4` fixes.
+
 ## [4.1.4] - 2026-12-23
 
 ### Fixed
